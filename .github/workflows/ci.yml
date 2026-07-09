@@ -1,0 +1,47 @@
+# Build og test af MAGS-Stack (.NET 10 + Aspire skabelon).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore MAGS.Stack.sln
+
+      - name: Build
+        run: dotnet build MAGS.Stack.sln --no-restore -c Release
+
+      - name: Test
+        run: dotnet test MAGS.Stack.sln --no-build -c Release --verbosity normal
+
+  docker-compose-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        run: docker compose -f docker-compose.yml -f docker-compose.local.yml config --quiet

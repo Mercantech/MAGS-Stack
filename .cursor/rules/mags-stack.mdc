@@ -1,0 +1,83 @@
+---
+description: MAGS-Stack — hvordan man udvikler på .NET 10 + Aspire skabelonen
+alwaysApply: true
+---
+
+# MAGS-Stack udvikling (Cursor)
+
+Du arbejder på **MAGS-Stack**: en genbrugelig .NET 10 + Aspire skabelon til MAGS-projekter (Blazor Interactive Auto, Web API, PostgreSQL, xUnit, Docker/Dokploy).
+
+Læs `.ai/architecture.md` og `.ai/development.md` for detaljer. Følg eksisterende kode før nye abstraktioner.
+
+## Projektstruktur
+
+| Projekt | Rolle |
+|---------|-------|
+| `MAGS.Stack.AppHost` | Aspire orchestrator — **start her lokalt** (`aspire run`) |
+| `MAGS.Stack.ServiceDefaults` | Delt OTel, `/alive`, HttpClient resilience, service discovery |
+| `MAGS.Stack.Api` | Web API, EF Core, Npgsql, migrationer, controllers |
+| `MAGS.Stack.Web` | Blazor host (Server + WASM bootstrap) |
+| `MAGS.Stack.Web.Client` | WASM-komponenter med `@rendermode InteractiveAuto` |
+| `MAGS.Stack.Tests` | xUnit unit + `WebApplicationFactory` integration |
+
+## Lokal udvikling
+
+- Brug **`aspire run`** fra repo-roden — ikke isoleret `dotnet run` på Api/Web i normal udvikling
+- AppHost wired Postgres, API og Web med `WithReference` / `WaitFor` (se `AppHost.cs`)
+- Web kalder API via `https+http://api` (Aspire service discovery) når `Api:BaseUrl` er tom
+- Verificér med `dotnet build` og `dotnet test` på `MAGS.Stack.sln`
+
+## API (`MAGS.Stack.Api`)
+
+- `builder.AddServiceDefaults()` + `builder.AddNpgsqlDbContext<AppDbContext>("magsstack")`
+- Controllers under `Controllers/`, entities under `Models/`, `AppDbContext` under `Data/`
+- Migration ved startup: `db.Database.Migrate()` — tilføj nye migrationer med `dotnet ef`
+- CORS: `CORS_ALLOWED_ORIGINS` env (kommasepareret) — ikke hardcode prod-domæner
+- Health: `/alive` via ServiceDefaults; DB-check i `Program.cs`
+- Swagger kun i Development
+
+## Blazor (`MAGS.Stack.Web` + `.Web.Client`)
+
+- Interactive Auto: Server + WASM render modes i `Program.cs`
+- SSR/statiske sider → `Components/Pages/` i Web-projektet
+- Interaktive Auto-sider → `Pages/` i Web.Client med `@rendermode InteractiveAuto`
+- API via typed `HttpClient` (mønster: `WeatherApiClient.cs`)
+- Docker/prod: `Api__BaseUrl=http://magsstack-api:8080` (server-side kald)
+
+## Aspire AppHost
+
+- Postgres: `AddPostgres("postgres").WithDataVolume()` → `AddDatabase("magsstack")`
+- API: `AddProject<Projects.MAGS_Stack_Api>("api")` med DB-reference og `WaitFor(postgres)`
+- Web: `WithReference(api).WaitFor(api).WithExternalHttpEndpoints()`
+- **Tilføj ikke** `AddDockerComposeEnvironment` — prod bruger håndskrevet compose
+
+## Docker / Dokploy (hybrid)
+
+- Prod: `docker-compose.yml` med Traefik-labels og `dokploy-network` (UptimeDaddy-mønster)
+- Lokal: `docker-compose.local.yml` overlay for host-porte
+- Postgres kun på `internal`; web + api på `internal` + `dokploy-network`
+- Env: `ConnectionStrings__magsstack`, `CORS_ALLOWED_ORIGINS`, `Api__BaseUrl`
+- Dockerfiles: build context = repo rod, `src/MAGS.Stack.*/Dockerfile`
+- Opdater altid `.env.example` ved nye env-variabler
+
+## Tests
+
+- Unit: InMemory EF, test controllers direkte (`WeatherForecastControllerTests.cs`)
+- Integration: `WebApplicationFactory<Program>` med InMemory DB override (`MagsStackApiFactory`)
+- `Program` er `partial class` i Api for test-factory
+
+## Kodestil
+
+- Pakkeversioner i `Directory.Packages.props` — central package management
+- `net10.0`, nullable enabled, file-scoped namespaces foretrukket
+- Minimér diff — ingen unrelated refactors
+- Kommentarer kun ved ikke-indlysende businesslogik
+- Dansk i bruger-tekst (UI, README); kode og identifiers på engelsk
+
+## Typiske fejl at undgå
+
+- Hardcodede connection strings i `appsettings.json`
+- Glemme `WaitFor` ved nye Aspire-afhængigheder
+- WASM-komponenter der kalder API med intern Docker-hostname (brug SSR eller public API-URL)
+- Ændre prod compose uden at opdatere `.env.example` og `docker-compose.local.yml`
+- Nye pakkeversioner direkte i `.csproj` i stedet for `Directory.Packages.props`

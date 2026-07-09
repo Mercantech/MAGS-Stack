@@ -1,0 +1,95 @@
+# Dokploy-deploy: docker compose up -d --build
+#
+# Routing (Mercantec — samme mønster som UptimeDaddy):
+#   1. Cloudflare: *.mercantec.tech (wildcard CNAME → tunnel)
+#   2. Tunnel ingress: *.mercantec.tech → http://localhost:80
+#   3. Traefik (Dokploy): Host(`<domæne>`) → container-port
+#
+# Kun frontend og API er eksponeret via Traefik.
+# Postgres er kun på det interne netværk.
+#
+# Lokal udvikling med host-porte:
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: magsstack
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: magsstack
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U magsstack -d magsstack"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  magsstack-api:
+    build:
+      context: .
+      dockerfile: src/MAGS.Stack.Api/Dockerfile
+    restart: unless-stopped
+    networks:
+      - internal
+      - dokploy-network
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.magsstack-api.rule=Host(`${API_DOMAIN:-api-magsstack.mercantec.tech}`)
+      - traefik.http.routers.magsstack-api.entrypoints=web
+      - traefik.http.routers.magsstack-api.service=magsstack-api
+      - traefik.http.services.magsstack-api.loadbalancer.server.port=8080
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/alive"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    environment:
+      ConnectionStrings__magsstack: "Host=postgres;Port=5432;Database=magsstack;Username=magsstack;Password=${POSTGRES_PASSWORD}"
+      ASPNETCORE_ENVIRONMENT: Production
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://magsstack.mercantec.tech}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  magsstack-web:
+    build:
+      context: .
+      dockerfile: src/MAGS.Stack.Web/Dockerfile
+    restart: unless-stopped
+    networks:
+      - internal
+      - dokploy-network
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.magsstack-web.rule=Host(`${FRONTEND_DOMAIN:-magsstack.mercantec.tech}`)
+      - traefik.http.routers.magsstack-web.entrypoints=web
+      - traefik.http.routers.magsstack-web.service=magsstack-web
+      - traefik.http.services.magsstack-web.loadbalancer.server.port=8080
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/alive"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    environment:
+      Api__BaseUrl: ${API_INTERNAL_URL:-http://magsstack-api:8080}
+      ASPNETCORE_ENVIRONMENT: Production
+    depends_on:
+      magsstack-api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
+  dokploy-network:
+    external: true
