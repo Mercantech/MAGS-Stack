@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <AspireVersion>13.0.0</AspireVersion>
+    <AspireVersion>13.5.3</AspireVersion>
     <MicrosoftEntityFrameworkCoreVersion>10.0.0</MicrosoftEntityFrameworkCoreVersion>
   </PropertyGroup>
   <ItemGroup>
